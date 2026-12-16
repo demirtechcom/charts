@@ -44,8 +44,11 @@ test "$(grep -c '^kind: HorizontalPodAutoscaler$' "${work_dir}/default.yaml")" -
 test "$(grep -c '^  minReplicas: 3$' "${work_dir}/default.yaml")" -eq 2
 test "$(grep -c '^  maxReplicas: 30$' "${work_dir}/default.yaml")" -eq 2
 test "$(grep -c '^          averageUtilization: 70$' "${work_dir}/default.yaml")" -eq 2
-grep -q 'image: "ghcr.io/demirtechcom/infegate/gateway:1.1.0"' "${work_dir}/default.yaml"
-grep -q 'image: "ghcr.io/demirtechcom/infegate/ui:1.1.0"' "${work_dir}/default.yaml"
+grep -q 'image: "ghcr.io/demirtechcom/infegate/gateway:1.2.0"' "${work_dir}/default.yaml"
+grep -q 'image: "ghcr.io/demirtechcom/infegate/ui:1.2.0"' "${work_dir}/default.yaml"
+grep -q "user: 'apiKey.owner'" "${work_dir}/default.yaml"
+grep -q "group: 'apiKey.team'" "${work_dir}/default.yaml"
+! grep -q 'apiKey.metadata' "${work_dir}/default.yaml"
 grep -q 'url: \$INFEGATE_DATABASE_URL' "${work_dir}/default.yaml"
 grep -q 'mode: hybrid' "${work_dir}/default.yaml"
 grep -q 'llm: metadata' "${work_dir}/default.yaml"
@@ -219,6 +222,184 @@ render \
 grep -q 'infegate.cost.rates: llm.costRates' "${work_dir}/audit-attributes.yaml"
 grep -q 'infegate.cost.amounts: llm.cost' "${work_dir}/audit-attributes.yaml"
 grep -q 'session: "request.headers\[\\"x-infegate-session\\"\]' "${work_dir}/audit-attributes.yaml"
+grep -q 'has(apiKey.owner) ? string(apiKey.owner) : \\"anonymous\\"' "${work_dir}/audit-attributes.yaml"
+
+! grep -q 'extAuthz' "${work_dir}/default.yaml"
+! grep -q 'otlp:' "${work_dir}/default.yaml"
+! grep -q 'transformations:' "${work_dir}/default.yaml"
+! grep -q 'localRateLimit:' "${work_dir}/default.yaml"
+! grep -q 'infegate.billing' "${work_dir}/default.yaml"
+
+credits_render() {
+  render \
+    --set api.credits.enabled=true \
+    --set-string api.credits.authz.address=credits.billing.svc:9001 \
+    --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+    "$@"
+}
+
+credits_render --set api.credits.rateLimit.enabled=true > "${work_dir}/credits.yaml"
+! grep -qi 'lovie' "${work_dir}/credits.yaml"
+test "$(grep -c '^        extAuthz:$' "${work_dir}/credits.yaml")" -eq 1
+grep -q '^              host: "credits.billing.svc:9001"$' "${work_dir}/credits.yaml"
+grep -q '^              failureMode: allow$' "${work_dir}/credits.yaml"
+grep -q '^                  requestTimeout: "250ms"$' "${work_dir}/credits.yaml"
+grep -A1 '^              includeRequestHeaders:$' "${work_dir}/credits.yaml" | grep -q '^                - x-request-id$'
+grep -q '^                    integration: credits$' "${work_dir}/credits.yaml"
+grep -Fq 'infegate.credits: '\''{"requestId": default(metadata.requestId, ""), "tenant": (' "${work_dir}/credits.yaml"
+# One tenant expression feeds the check condition, its metadata, the stored
+# tenant and the rate-limit key; a drift between them misattributes spend.
+readonly tenant_expression='(string(default(apiKey.trustedService, false)) == "true" && size(default(request.headers.split()["x-tenant-id"], [])) == 1 && request.headers["x-tenant-id"] != "") ? request.headers["x-tenant-id"] : string(default(apiKey.tenant, ""))'
+test "$(grep -Fc "${tenant_expression}" "${work_dir}/credits.yaml")" -eq 4
+grep -Fq "tenant: '${tenant_expression}'" "${work_dir}/credits.yaml"
+grep -A1 '^            remove:$' "${work_dir}/credits.yaml" | grep -q '^              - x-tenant-id$'
+grep -q '^              requestId: uuid()$' "${work_dir}/credits.yaml"
+grep -q '^              x-request-id: metadata.requestId$' "${work_dir}/credits.yaml"
+grep -q '^        otlp:$' "${work_dir}/credits.yaml"
+grep -q '^          host: "otel-collector.observability.svc:4317"$' "${work_dir}/credits.yaml"
+grep -q '^          protocol: grpc$' "${work_dir}/credits.yaml"
+grep -Fq 'infegate.billing.key_id: '\''"sha256:" + sha256.encode(apiKey.key.unredacted())'\' "${work_dir}/credits.yaml"
+grep -q 'infegate.billing.cost_usd: llm.cost.total' "${work_dir}/credits.yaml"
+# The database copy is what reconciles usage records lost from the OTLP buffer.
+test "$(grep -c '^ *infegate.billing.request_id: metadata.requestId$' "${work_dir}/credits.yaml")" -eq 2
+test "$(grep -c '^ *infegate.billing.tenant: metadata.tenant$' "${work_dir}/credits.yaml")" -eq 2
+grep -q 'llm: metadata' "${work_dir}/credits.yaml"
+grep -q '^            tokensPerFill: 20$' "${work_dir}/credits.yaml"
+grep -q '^            fillInterval: "1s"$' "${work_dir}/credits.yaml"
+grep -Fq "key: '(${tenant_expression}) != \"\" ? \"tenant:\" + (${tenant_expression}) : \"key:\" + \"sha256:\" + sha256.encode(apiKey.key.unredacted())'" "${work_dir}/credits.yaml"
+
+# Parity with the Infegate policy lab, where these expressions were proven under
+# real traffic. Every fixture line must render, and no unlisted billing field may.
+readonly lab_fixture=scripts/fixtures/infegate-credits-lab.yaml
+sed -e 's/^ *//' -e 's/^- //' "${work_dir}/credits.yaml" > "${work_dir}/credits-lines.txt"
+grep -v '^#' "${lab_fixture}" | while IFS= read -r lab_line; do
+  grep -Fxq -- "${lab_line}" "${work_dir}/credits-lines.txt" || {
+    echo "chart credits config differs from the lab: ${lab_line}" >&2
+    exit 1
+  }
+done
+grep -E '^(infegate\.billing\.|condition: |filter: |infegate\.credits: )' "${work_dir}/credits-lines.txt" |
+  while IFS= read -r chart_line; do
+    grep -Fxq -- "${chart_line}" "${lab_fixture}" || {
+      echo "chart credits config has an expression the lab never ran: ${chart_line}" >&2
+      exit 1
+    }
+  done
+
+credits_render \
+  --set api.subscriptionPassthrough.providers.claude.enabled=true \
+  > "${work_dir}/credits-subscriptions.yaml"
+test "$(grep -c 'localRateLimit:' "${work_dir}/credits-subscriptions.yaml")" -eq 1
+test "$(grep -c '^        extAuthz:$' "${work_dir}/credits-subscriptions.yaml")" -eq 1
+test "$(grep -c '^        transformations:$' "${work_dir}/credits-subscriptions.yaml")" -eq 2
+grep -A2 '^      subscriptions:$' "${work_dir}/credits-subscriptions.yaml" | grep -q '^        port: 3001$'
+! grep -A2 '^      subscriptions:$' "${work_dir}/credits-subscriptions.yaml" | grep -q 'transformations:'
+! sed -n '/^      - name: subscription-claude$/,$p' "${work_dir}/credits-subscriptions.yaml" | grep -q 'extAuthz\|transformations:\|apiKey.tenant'
+
+credits_render \
+  --set-string api.credits.tenant.header=x-org-id \
+  --set-string api.credits.tenant.trustedKeyField=billingProxy \
+  --set-string api.credits.tenant.keyField=org \
+  --set-string api.credits.requestId.header=x-correlation-id \
+  --set api.credits.authz.failureMode=deny \
+  --set-string api.credits.authz.timeout=1s \
+  --set api.credits.usageLog.otlp.protocol=http \
+  > "${work_dir}/credits-headers.yaml"
+! grep -q 'x-tenant-id\|x-request-id\|trustedService\|apiKey.tenant' "${work_dir}/credits-headers.yaml"
+test "$(grep -Fc 'apiKey.billingProxy' "${work_dir}/credits-headers.yaml")" -eq 3
+grep -Fq 'request.headers["x-org-id"]' "${work_dir}/credits-headers.yaml"
+grep -Fq 'request.headers.split()["x-org-id"]' "${work_dir}/credits-headers.yaml"
+grep -Fq 'string(default(apiKey.org, ""))' "${work_dir}/credits-headers.yaml"
+grep -A1 '^            remove:$' "${work_dir}/credits-headers.yaml" | grep -q '^              - x-org-id$'
+grep -q '^              x-correlation-id: metadata.requestId$' "${work_dir}/credits-headers.yaml"
+grep -A1 '^              includeRequestHeaders:$' "${work_dir}/credits-headers.yaml" | grep -q '^                - x-correlation-id$'
+grep -q '^              failureMode: deny$' "${work_dir}/credits-headers.yaml"
+grep -q '^                  requestTimeout: "1s"$' "${work_dir}/credits-headers.yaml"
+grep -q '^          protocol: http$' "${work_dir}/credits-headers.yaml"
+
+expect_schema_failure() {
+  reason=$1
+  shift
+  if render --set api.credits.enabled=true "$@" >/dev/null 2>&1; then
+    echo "credits values must fail schema validation: ${reason}" >&2
+    exit 1
+  fi
+}
+expect_schema_failure "authz.address is required" \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317
+expect_schema_failure "usageLog.otlp.endpoint is required" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001
+expect_schema_failure "address must be host:port" \
+  --set-string api.credits.authz.address=grpc://credits.billing.svc \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317
+expect_schema_failure "failureMode is an enum" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001 \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+  --set-string api.credits.authz.failureMode=sometimes
+expect_schema_failure "protocol is an enum" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001 \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+  --set-string api.credits.usageLog.otlp.protocol=udp
+expect_schema_failure "header names are lowercase" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001 \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+  --set-string api.credits.tenant.header=X-Tenant-Id
+expect_schema_failure "key fields are CEL identifiers" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001 \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+  --set-string 'api.credits.tenant.keyField=tenant)'
+expect_schema_failure "rate limit needs a positive count" \
+  --set-string api.credits.authz.address=credits.billing.svc:9001 \
+  --set-string api.credits.usageLog.otlp.endpoint=otel-collector.observability.svc:4317 \
+  --set api.credits.rateLimit.requestsPerInterval=0
+
+# agentgateway resolves $VAR placeholders and fetches OIDC discovery or JWKS while
+# validating, so it gets dummy env values, external JWT mode and an inline key set.
+readonly agentgateway_image="${AGENTGATEWAY_IMAGE:-cr.agentgateway.dev/agentgateway:v1.8.1}"
+readonly validation_jwks='{"keys":[{"kty":"EC","crv":"P-256","kid":"validate-only","alg":"ES256","use":"sig","x":"ypWH13NALrw8PIA59G5r344s_0ea-mdqmEzSkn1NGAo","y":"Ke72Vk1ipXATfQEV8xaWgHz_2RLHcqdcGDnRHsxVSWQ"}]}'
+
+credits_render --show-only templates/configmap.yaml \
+  --set api.credits.rateLimit.enabled=true \
+  --set api.subscriptionPassthrough.providers.claude.enabled=true \
+  --set-string api.subscriptionPassthrough.providers.claude.accessKeys[0].keyHashEnvVar=CLAUDE_TEAM_A_KEY_HASH \
+  --set api.management.authenticationMode=externalJwt \
+  --set-string api.oidc.issuer= \
+  --set-string api.oidc.clientId= \
+  --set-string api.oidc.existingSecret= \
+  --set-string api.oidc.authorizationRule= \
+  --set-string api.management.externalJwt.issuer=https://identity-proxy.customer.example \
+  --set-string 'api.management.externalJwt.audiences[0]=infegate' \
+  --set-string api.management.externalJwt.jwksUrl=https://identity-proxy.customer.example/.well-known/jwks.json \
+  --set-string 'api.management.externalJwt.authorizationRule=jwt.email != ""' |
+  awk -v jwks="${validation_jwks}" '
+    !found { if ($0 == "  config.yaml: |") found = 1; next }
+    { sub(/^    /, "") }
+    /^ *jwks:$/ { pending = 1; next }
+    pending && /^ *url: / { sub(/url: .*/, ""); sub(/  $/, ""); print $0 "jwks: '\''" jwks "'\''"; pending = 0; next }
+    { print }
+  ' > "${work_dir}/credits-config.yaml"
+grep -q '^      jwks: '\''{"keys"' "${work_dir}/credits-config.yaml"
+grep -q '^    extAuthz:$' "${work_dir}/credits-config.yaml"
+
+validate_agentgateway_config() {
+  docker run --rm --network none \
+    --env INFEGATE_DATABASE_URL=postgres://infegate:validate@127.0.0.1:5432/infegate \
+    --env CLAUDE_TEAM_A_KEY_HASH=sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+    "${agentgateway_image}" --validate-only --config "$(cat "$1")"
+}
+validate_agentgateway_config "${work_dir}/credits-config.yaml" > "${work_dir}/credits-validate.txt" 2>&1 || {
+  cat "${work_dir}/credits-validate.txt" >&2
+  echo "${agentgateway_image} rejected the credits configuration" >&2
+  exit 1
+}
+grep -q 'Configuration is valid' "${work_dir}/credits-validate.txt"
+# The check must be able to fail, or a passing run proves nothing.
+sed 's/includeRequestHeaders:/includeRequestHeaderz:/' "${work_dir}/credits-config.yaml" \
+  > "${work_dir}/credits-config-invalid.yaml"
+if validate_agentgateway_config "${work_dir}/credits-config-invalid.yaml" >/dev/null 2>&1; then
+  echo "${agentgateway_image} accepted an unknown ext_authz field; validation is not running" >&2
+  exit 1
+fi
 
 render \
   --set api.subscriptionPassthrough.providers.claude.enabled=true \
@@ -501,8 +682,8 @@ expect_render_failure 'api.connectionDrain.minSeconds plus maxSeconds must be le
 
 readonly release_workflow=.github/workflows/release.yaml
 readonly checkout='actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2'
-grep -q '^version: 2.4.0$' "${chart}/Chart.yaml"
-grep -q '^appVersion: "1.1.0"$' "${chart}/Chart.yaml"
+grep -q '^version: 2.6.0$' "${chart}/Chart.yaml"
+grep -q '^appVersion: "1.2.0"$' "${chart}/Chart.yaml"
 if grep -Eq 'test "\$\{VERSION\}" = "[0-9]+\.[0-9]+\.[0-9]+"' "${release_workflow}"; then
   echo "chart release workflow must validate the dispatched version against Chart.yaml, not a hardcoded release" >&2
   exit 1
@@ -540,7 +721,7 @@ if grep -Fq 'tags:' "${release_workflow}"; then
 fi
 
 for heading in "## Install" "## Native OIDC" "## Virtual API keys" "## Claude Code" \
-  "## Subscription passthrough" "## PostgreSQL" "## Image digest pinning" \
+  "## Subscription passthrough" "## Credits integration" "## PostgreSQL" "## Image digest pinning" \
   "## Ingress routing" "## Gateway API routing" "## Upgrade" "## Rollback"
 do
   grep -Fqx "${heading}" "${chart}/README.md" || {

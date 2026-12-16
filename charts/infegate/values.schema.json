@@ -79,6 +79,7 @@
         "audit",
         "mcp",
         "subscriptionPassthrough",
+        "credits",
         "resources",
         "podSecurityContext",
         "containerSecurityContext",
@@ -505,6 +506,176 @@
                           "type": "string",
                           "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "credits": {
+          "description": "Pre-call credit check through ext_authz and per-request usage records over OTLP for /v1 requests.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "authz",
+            "tenant",
+            "requestId",
+            "usageLog",
+            "rateLimit"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "authz": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "address",
+                "timeout",
+                "failureMode"
+              ],
+              "properties": {
+                "address": {
+                  "description": "host:port of the Envoy ext_authz v3 gRPC server.",
+                  "type": "string",
+                  "pattern": "^([A-Za-z0-9.-]+:[0-9]{1,5})?$"
+                },
+                "timeout": {
+                  "description": "Request timeout for one check call.",
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+                },
+                "failureMode": {
+                  "description": "What happens when the check call itself fails. A CheckResponse denial always blocks.",
+                  "type": "string",
+                  "enum": [
+                    "allow",
+                    "deny"
+                  ]
+                }
+              }
+            },
+            "tenant": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "header",
+                "trustedKeyField",
+                "keyField"
+              ],
+              "properties": {
+                "header": {
+                  "description": "Lowercase request header a trusted key may use to name the tenant.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "trustedKeyField": {
+                  "description": "API key metadata field that must be true for the tenant header to be honored.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keyField": {
+                  "description": "API key metadata field holding the key's own tenant.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              }
+            },
+            "requestId": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "header"
+              ],
+              "properties": {
+                "header": {
+                  "description": "Lowercase request header the gateway sets to its generated request id.",
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                }
+              }
+            },
+            "usageLog": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "otlp"
+              ],
+              "properties": {
+                "otlp": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "endpoint",
+                    "protocol"
+                  ],
+                  "properties": {
+                    "endpoint": {
+                      "description": "host:port of the OTLP logs receiver.",
+                      "type": "string",
+                      "pattern": "^([A-Za-z0-9.-]+:[0-9]{1,5})?$"
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "enum": [
+                        "grpc",
+                        "http"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "rateLimit": {
+              "description": "Token bucket per tenant, held per replica.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "enabled",
+                "requestsPerInterval",
+                "interval"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "requestsPerInterval": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "interval": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "authz": {
+                "properties": {
+                  "address": {
+                    "minLength": 1
+                  }
+                }
+              },
+              "usageLog": {
+                "properties": {
+                  "otlp": {
+                    "properties": {
+                      "endpoint": {
+                        "minLength": 1
                       }
                     }
                   }
