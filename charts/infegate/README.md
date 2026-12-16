@@ -8,7 +8,7 @@ an Ingress or Gateway API controller, or Gateway API CRDs.
 
 ## Install
 
-Chart 2.5.0 packages Infegate 1.2.0. Prepare separate Secrets for the database
+Chart 2.6.0 packages Infegate 1.2.0. Prepare separate Secrets for the database
 URL and runtime provider credentials. Native OIDC also needs its own Secret.
 Choose the authentication mode and audit behavior explicitly:
 
@@ -43,7 +43,7 @@ ingress:
 
 ```sh
 helm install infegate oci://ghcr.io/demirtechcom/charts/infegate \
-  --version 2.5.0 --namespace infegate --create-namespace -f values.yaml
+  --version 2.6.0 --namespace infegate --create-namespace -f values.yaml
 ```
 
 ## Native OIDC
@@ -167,6 +167,74 @@ because SIGKILL would drop exactly the connections the drain exists to protect.
 
 A generation longer than `maxSeconds` is still cut. Raise both that and the
 grace period together if your completions run longer than the default 50s.
+
+## Credits integration
+
+`api.credits` connects `/v1` to an external credits service. Before a call, the
+gateway asks the service whether the tenant may spend, over the Envoy
+`ext_authz` v3 gRPC API. After the call, it sends one usage record per request
+as an OTLP log record. The integration is off by default, and with it off the
+rendered configuration is unchanged. Subscription passthrough on port 3001 is
+never checked or metered.
+
+```yaml
+api:
+  credits:
+    enabled: true
+    authz:
+      address: credits.billing.svc:9001
+    usageLog:
+      otlp:
+        endpoint: otel-collector.observability.svc:4317
+```
+
+Each request is charged to a tenant. By default the tenant comes from the API
+key's `tenant` metadata (`tenant.keyField`). A key whose `trustedService`
+metadata (`tenant.trustedKeyField`) is `true`, such as a backend that serves
+many tenants through one key, may name the tenant per request in the
+`x-tenant-id` header (`tenant.header`). The header must carry exactly one value;
+a repeated header falls back to the key's own tenant. Any other key's header is
+ignored, so a caller cannot charge someone else by sending it. The header is
+removed before the request reaches the provider. A request without a tenant, or
+without a model such as `GET /v1/models`, gets no check and no usage record, so
+a tenant out of credits can still list models. Anyone who can create API keys in the management interface can
+create a trusted key, so grant that access as you would billing access.
+
+The gateway generates a UUID for every `/v1` request and writes it to
+`x-request-id` (`requestId.header`), overwriting any value the client sent. The
+same id goes into the check, the usage record, and the PostgreSQL request log,
+so the credits service can match all three. The check carries only that header,
+never `Authorization`. Its gRPC metadata entry `infegate.credits` holds
+`requestId`, `tenant`, and the requested `model`, and its context carries
+`integration: credits`.
+
+To refuse a call, the credits service must return a `CheckResponse` with a
+non-OK status and `denied_response.status` set to 402; without the status the
+client sees 403. A gRPC error such as `RESOURCE_EXHAUSTED` is not a denial. The
+gateway treats it as a failed check, and under the default
+`authz.failureMode: allow` the call goes through.
+
+`failureMode: allow` keeps `/v1` working when the credits service is
+unreachable, slower than `authz.timeout` (250ms by default), or returns an
+error. The usage record is still written, so the call is charged afterwards
+rather than refused. `deny` refuses calls instead, which makes a credits
+outage a `/v1` outage.
+
+Usage records go to the OTLP receiver at `usageLog.otlp.endpoint` and carry
+`infegate.billing.*` attributes: request id, tenant, a SHA-256 key id, model,
+uncached input, cached input, cache-write and output tokens, `cost_usd` from
+the gateway's own pricing, `cost_status` (`unpriced` when the model has no
+price), HTTP status, streaming, finish reasons, and end time. The gateway
+batches records in memory, so a crash loses the unsent batch. The request id
+and tenant are also written to the PostgreSQL request log as
+`infegate.billing.request_id` and `infegate.billing.tenant`, which is the
+durable source to reconcile from.
+
+`rateLimit` is an optional token bucket per tenant; untenanted requests get a
+bucket per API key so they do not share one. Like the subscription limit, it is
+held per replica, so the effective limit grows with the replica count. The
+bundled agentgateway v1.8.1 has no concurrency limit, so a cap on concurrent
+requests per tenant is not available; this rate limit is the stopgap.
 
 ## PostgreSQL
 
@@ -358,6 +426,10 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.6.0 adds the optional `api.credits` integration. It is off by default,
+and an upgrade from 2.5.0 that does not enable it renders the same gateway
+configuration.
 
 Chart 2.5.0 ships Infegate 1.2.0 on agentgateway v1.8.1. Back up the PostgreSQL
 database first: on startup the gateway migrates `request_logs` to schema
