@@ -249,9 +249,8 @@ grep -q '^                    integration: credits$' "${work_dir}/credits.yaml"
 grep -Fq 'infegate.credits: '\''{"requestId": default(metadata.requestId, ""), "tenant": (' "${work_dir}/credits.yaml"
 # One tenant expression feeds the check condition, its metadata, the stored
 # tenant and the rate-limit key; a drift between them misattributes spend.
-readonly tenant_expression='(string(default(apiKey.trustedService, false)) == "true" && default(request.headers["x-tenant-id"], "") != "" ? request.headers["x-tenant-id"] : string(coalesce(apiKey.tenant, "")))'
+readonly tenant_expression='(string(default(apiKey.trustedService, false)) == "true" && size(default(request.headers.split()["x-tenant-id"], [])) == 1 && request.headers["x-tenant-id"] != "") ? request.headers["x-tenant-id"] : string(default(apiKey.tenant, ""))'
 test "$(grep -Fc "${tenant_expression}" "${work_dir}/credits.yaml")" -eq 4
-grep -Fq "condition: '${tenant_expression} != \"\"'" "${work_dir}/credits.yaml"
 grep -Fq "tenant: '${tenant_expression}'" "${work_dir}/credits.yaml"
 grep -A1 '^            remove:$' "${work_dir}/credits.yaml" | grep -q '^              - x-tenant-id$'
 grep -q '^              requestId: uuid()$' "${work_dir}/credits.yaml"
@@ -267,7 +266,25 @@ test "$(grep -c '^ *infegate.billing.tenant: metadata.tenant$' "${work_dir}/cred
 grep -q 'llm: metadata' "${work_dir}/credits.yaml"
 grep -q '^            tokensPerFill: 20$' "${work_dir}/credits.yaml"
 grep -q '^            fillInterval: "1s"$' "${work_dir}/credits.yaml"
-grep -Fq "key: '${tenant_expression} != \"\" ? \"tenant:\" + ${tenant_expression} : \"key:\" + \"sha256:\" + sha256.encode(apiKey.key.unredacted())'" "${work_dir}/credits.yaml"
+grep -Fq "key: '(${tenant_expression}) != \"\" ? \"tenant:\" + (${tenant_expression}) : \"key:\" + \"sha256:\" + sha256.encode(apiKey.key.unredacted())'" "${work_dir}/credits.yaml"
+
+# Parity with the Infegate policy lab, where these expressions were proven under
+# real traffic. Every fixture line must render, and no unlisted billing field may.
+readonly lab_fixture=scripts/fixtures/infegate-credits-lab.yaml
+sed -e 's/^ *//' -e 's/^- //' "${work_dir}/credits.yaml" > "${work_dir}/credits-lines.txt"
+grep -v '^#' "${lab_fixture}" | while IFS= read -r lab_line; do
+  grep -Fxq -- "${lab_line}" "${work_dir}/credits-lines.txt" || {
+    echo "chart credits config differs from the lab: ${lab_line}" >&2
+    exit 1
+  }
+done
+grep -E '^(infegate\.billing\.|condition: |filter: |infegate\.credits: )' "${work_dir}/credits-lines.txt" |
+  while IFS= read -r chart_line; do
+    grep -Fxq -- "${chart_line}" "${lab_fixture}" || {
+      echo "chart credits config has an expression the lab never ran: ${chart_line}" >&2
+      exit 1
+    }
+  done
 
 credits_render \
   --set api.subscriptionPassthrough.providers.claude.enabled=true \
@@ -291,7 +308,8 @@ credits_render \
 ! grep -q 'x-tenant-id\|x-request-id\|trustedService\|apiKey.tenant' "${work_dir}/credits-headers.yaml"
 test "$(grep -Fc 'apiKey.billingProxy' "${work_dir}/credits-headers.yaml")" -eq 3
 grep -Fq 'request.headers["x-org-id"]' "${work_dir}/credits-headers.yaml"
-grep -Fq 'coalesce(apiKey.org, "")' "${work_dir}/credits-headers.yaml"
+grep -Fq 'request.headers.split()["x-org-id"]' "${work_dir}/credits-headers.yaml"
+grep -Fq 'string(default(apiKey.org, ""))' "${work_dir}/credits-headers.yaml"
 grep -A1 '^            remove:$' "${work_dir}/credits-headers.yaml" | grep -q '^              - x-org-id$'
 grep -q '^              x-correlation-id: metadata.requestId$' "${work_dir}/credits-headers.yaml"
 grep -A1 '^              includeRequestHeaders:$' "${work_dir}/credits-headers.yaml" | grep -q '^                - x-correlation-id$'

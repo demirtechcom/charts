@@ -99,9 +99,10 @@ app.kubernetes.io/component: {{ .component | quote }}
 {{- end }}
 
 {{/* ext_authz runs before the route transformation that stores metadata.tenant, so every consumer evaluates this. */}}
+{{/* A repeated header arrives comma-joined; split() and the size check refuse anything but exactly one value. */}}
 {{- define "infegate.credits.tenantExpression" -}}
 {{- with .Values.api.credits.tenant -}}
-(string(default(apiKey.{{ .trustedKeyField }}, false)) == "true" && default(request.headers["{{ .header }}"], "") != "" ? request.headers["{{ .header }}"] : string(coalesce(apiKey.{{ .keyField }}, "")))
+(string(default(apiKey.{{ .trustedKeyField }}, false)) == "true" && size(default(request.headers.split()["{{ .header }}"], [])) == 1 && request.headers["{{ .header }}"] != "") ? request.headers["{{ .header }}"] : string(default(apiKey.{{ .keyField }}, ""))
 {{- end -}}
 {{- end }}
 

@@ -1,0 +1,22 @@
+# CEL lines copied verbatim from demirtechcom/infegate tests/policy-lab/credits-config.yaml
+# at e14c2e2, where they passed under real traffic; only the `&tenant` YAML anchor was dropped.
+condition: 'default(llm.requestModel, "") != "" && ((string(default(apiKey.trustedService, false)) == "true" && size(default(request.headers.split()["x-tenant-id"], [])) == 1 && request.headers["x-tenant-id"] != "") ? request.headers["x-tenant-id"] : string(default(apiKey.tenant, ""))) != ""'
+infegate.credits: '{"requestId": default(metadata.requestId, ""), "tenant": (string(default(apiKey.trustedService, false)) == "true" && size(default(request.headers.split()["x-tenant-id"], [])) == 1 && request.headers["x-tenant-id"] != "") ? request.headers["x-tenant-id"] : string(default(apiKey.tenant, "")), "model": default(llm.requestModel, "")}'
+tenant: '(string(default(apiKey.trustedService, false)) == "true" && size(default(request.headers.split()["x-tenant-id"], [])) == 1 && request.headers["x-tenant-id"] != "") ? request.headers["x-tenant-id"] : string(default(apiKey.tenant, ""))'
+requestId: uuid()
+x-request-id: metadata.requestId
+filter: 'backend.type == "ai" && default(metadata.tenant, "") != "" && default(llm.requestModel, "") != ""'
+infegate.billing.request_id: metadata.requestId
+infegate.billing.tenant: metadata.tenant
+infegate.billing.key_id: '"sha256:" + sha256.encode(apiKey.key.unredacted())'
+infegate.billing.model: coalesce(llm.responseModel, llm.requestModel)
+infegate.billing.tokens.input_uncached: 'int(default(llm.inputTokens, 0)) - int(default(llm.cachedInputTokens, 0)) - int(default(llm.cacheCreationInputTokens, 0))'
+infegate.billing.tokens.cached_input: default(llm.cachedInputTokens, 0)
+infegate.billing.tokens.cache_write: default(llm.cacheCreationInputTokens, 0)
+infegate.billing.tokens.output: llm.outputTokens
+infegate.billing.cost_usd: llm.cost.total
+infegate.billing.cost_status: 'default(llm.cost.total, null) == null ? "unpriced" : "priced"'
+infegate.billing.status: response.code
+infegate.billing.streaming: llm.streaming
+infegate.billing.finish_reasons: llm.finishReasons
+infegate.billing.end_time: request.endTime

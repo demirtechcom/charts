@@ -192,10 +192,12 @@ Each request is charged to a tenant. By default the tenant comes from the API
 key's `tenant` metadata (`tenant.keyField`). A key whose `trustedService`
 metadata (`tenant.trustedKeyField`) is `true`, such as a backend that serves
 many tenants through one key, may name the tenant per request in the
-`x-tenant-id` header (`tenant.header`). Any other key's header is ignored, so a
-caller cannot charge someone else by sending it. The header is removed before
-the request reaches the provider. A request without a tenant gets no check and
-no usage record. Anyone who can create API keys in the management interface can
+`x-tenant-id` header (`tenant.header`). The header must carry exactly one value;
+a repeated header falls back to the key's own tenant. Any other key's header is
+ignored, so a caller cannot charge someone else by sending it. The header is
+removed before the request reaches the provider. A request without a tenant, or
+without a model such as `GET /v1/models`, gets no check and no usage record, so
+a tenant out of credits can still list models. Anyone who can create API keys in the management interface can
 create a trusted key, so grant that access as you would billing access.
 
 The gateway generates a UUID for every `/v1` request and writes it to

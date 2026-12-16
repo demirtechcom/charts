@@ -51,14 +51,15 @@ data:
         otlp:
           host: {{ .usageLog.otlp.endpoint | quote }}
           protocol: {{ .usageLog.otlp.protocol }}
-          filter: 'backend.type == "ai" && default(metadata.tenant, "") != ""'
+          filter: 'backend.type == "ai" && default(metadata.tenant, "") != "" && default(llm.requestModel, "") != ""'
           fields:
             add:
               infegate.billing.request_id: metadata.requestId
               infegate.billing.tenant: metadata.tenant
               infegate.billing.key_id: {{ include "infegate.credits.keyIdExpression" $ | squote }}
               infegate.billing.model: coalesce(llm.responseModel, llm.requestModel)
-              infegate.billing.tokens.input_uncached: 'default(llm.inputTokens, 0) - default(llm.cachedInputTokens, 0) - default(llm.cacheCreationInputTokens, 0)'
+              {{- /* Token counts are uint and a literal default is int; without int() a missing count drops the field. */}}
+              infegate.billing.tokens.input_uncached: 'int(default(llm.inputTokens, 0)) - int(default(llm.cachedInputTokens, 0)) - int(default(llm.cacheCreationInputTokens, 0))'
               infegate.billing.tokens.cached_input: default(llm.cachedInputTokens, 0)
               infegate.billing.tokens.cache_write: default(llm.cacheCreationInputTokens, 0)
               infegate.billing.tokens.output: llm.outputTokens
@@ -133,7 +134,8 @@ data:
         {{- $tenant := include "infegate.credits.tenantExpression" $ }}
         extAuthz:
           conditional:
-            - condition: {{ printf "%s != \"\"" $tenant | squote }}
+            {{- /* Requiring a model keeps GET /v1/models out of the check, so a 402 cannot block listing. */}}
+            - condition: {{ printf "default(llm.requestModel, \"\") != \"\" && (%s) != \"\"" $tenant | squote }}
               host: {{ .authz.address | quote }}
               failureMode: {{ .authz.failureMode }}
               {{- /* Without an allow-list the gRPC check carries every header, Authorization included. */}}
@@ -161,7 +163,7 @@ data:
             tokensPerFill: {{ .rateLimit.requestsPerInterval }}
             fillInterval: {{ .rateLimit.interval | quote }}
             {{- /* An empty tenant would put every untenanted caller in one shared bucket. */}}
-            key: {{ printf "%s != \"\" ? \"tenant:\" + %s : \"key:\" + %s" $tenant $tenant (include "infegate.credits.keyIdExpression" $) | squote }}
+            key: {{ printf "(%s) != \"\" ? \"tenant:\" + (%s) : \"key:\" + %s" $tenant $tenant (include "infegate.credits.keyIdExpression" $) | squote }}
         {{- end }}
         {{- end }}
         {{- end }}
