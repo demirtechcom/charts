@@ -98,6 +98,17 @@ app.kubernetes.io/component: {{ .component | quote }}
 {{- end }}
 {{- end }}
 
+{{/* ext_authz runs before the route transformation that stores metadata.tenant, so every consumer evaluates this. */}}
+{{- define "infegate.credits.tenantExpression" -}}
+{{- with .Values.api.credits.tenant -}}
+(string(default(apiKey.{{ .trustedKeyField }}, false)) == "true" && default(request.headers["{{ .header }}"], "") != "" ? request.headers["{{ .header }}"] : string(coalesce(apiKey.{{ .keyField }}, "")))
+{{- end -}}
+{{- end }}
+
+{{- define "infegate.credits.keyIdExpression" -}}
+"sha256:" + sha256.encode(apiKey.key.unredacted())
+{{- end }}
+
 {{- define "infegate.host" -}}
 {{- get (urlParse .Values.publicUrl) "hostname" }}
 {{- end }}

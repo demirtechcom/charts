@@ -26,7 +26,7 @@ data:
       accessLog:
         database:
           llm: {{ ternary "full" "metadata" .Values.api.audit.capturePayloads }}
-          {{- if or .Values.api.audit.captureMcpPayloads .Values.api.audit.session.enabled .Values.api.audit.costDetail.enabled }}
+          {{- if or .Values.api.audit.captureMcpPayloads .Values.api.audit.session.enabled .Values.api.audit.costDetail.enabled .Values.api.credits.enabled }}
           add:
             {{- if .Values.api.audit.costDetail.enabled }}
             infegate.cost.rates: llm.costRates
@@ -41,10 +41,46 @@ data:
             mcp.tool.result: mcp.tool.result
             mcp.tool.error: mcp.tool.error
             {{- end }}
+            {{- if .Values.api.credits.enabled }}
+            infegate.billing.request_id: metadata.requestId
+            infegate.billing.tenant: metadata.tenant
+            {{- end }}
           {{- end }}
+      {{- with .Values.api.credits }}
+      {{- if .enabled }}
+        otlp:
+          host: {{ .usageLog.otlp.endpoint | quote }}
+          protocol: {{ .usageLog.otlp.protocol }}
+          filter: 'backend.type == "ai" && default(metadata.tenant, "") != ""'
+          fields:
+            add:
+              infegate.billing.request_id: metadata.requestId
+              infegate.billing.tenant: metadata.tenant
+              infegate.billing.key_id: {{ include "infegate.credits.keyIdExpression" $ | squote }}
+              infegate.billing.model: coalesce(llm.responseModel, llm.requestModel)
+              infegate.billing.tokens.input_uncached: 'default(llm.inputTokens, 0) - default(llm.cachedInputTokens, 0) - default(llm.cacheCreationInputTokens, 0)'
+              infegate.billing.tokens.cached_input: default(llm.cachedInputTokens, 0)
+              infegate.billing.tokens.cache_write: default(llm.cacheCreationInputTokens, 0)
+              infegate.billing.tokens.output: llm.outputTokens
+              infegate.billing.cost_usd: llm.cost.total
+              infegate.billing.cost_status: 'default(llm.cost.total, null) == null ? "unpriced" : "priced"'
+              infegate.billing.status: response.code
+              infegate.billing.streaming: llm.streaming
+              infegate.billing.finish_reasons: llm.finishReasons
+              infegate.billing.end_time: request.endTime
+      {{- end }}
+      {{- end }}
     gateways:
       api:
         port: 3000
+        {{- if .Values.api.credits.enabled }}
+        transformations:
+          request:
+            metadata:
+              requestId: uuid()
+            set:
+              {{ .Values.api.credits.requestId.header }}: metadata.requestId
+        {{- end }}
       management:
         port: 4000
         {{- if eq .Values.api.management.authenticationMode "oidc" }}
@@ -92,6 +128,43 @@ data:
             header:
               name: authorization
               prefix: 'Bearer '
+        {{- with .Values.api.credits }}
+        {{- if .enabled }}
+        {{- $tenant := include "infegate.credits.tenantExpression" $ }}
+        extAuthz:
+          conditional:
+            - condition: {{ printf "%s != \"\"" $tenant | squote }}
+              host: {{ .authz.address | quote }}
+              failureMode: {{ .authz.failureMode }}
+              {{- /* Without an allow-list the gRPC check carries every header, Authorization included. */}}
+              includeRequestHeaders:
+                - {{ .requestId.header }}
+              policies:
+                http:
+                  requestTimeout: {{ .authz.timeout | quote }}
+              protocol:
+                grpc:
+                  context:
+                    integration: credits
+                  metadata:
+                    infegate.credits: {{ printf "{\"requestId\": default(metadata.requestId, \"\"), \"tenant\": %s, \"model\": default(llm.requestModel, \"\")}" $tenant | squote }}
+        transformations:
+          request:
+            metadata:
+              tenant: {{ $tenant | squote }}
+            remove:
+              - {{ .tenant.header }}
+        {{- if .rateLimit.enabled }}
+        localRateLimit:
+          - type: requests
+            maxTokens: {{ .rateLimit.requestsPerInterval }}
+            tokensPerFill: {{ .rateLimit.requestsPerInterval }}
+            fillInterval: {{ .rateLimit.interval | quote }}
+            {{- /* An empty tenant would put every untenanted caller in one shared bucket. */}}
+            key: {{ printf "%s != \"\" ? \"tenant:\" + %s : \"key:\" + %s" $tenant $tenant (include "infegate.credits.keyIdExpression" $) | squote }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
     {{- if .Values.api.mcp.enabled }}
     mcp:
       port: 3002
