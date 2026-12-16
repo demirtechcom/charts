@@ -20,8 +20,8 @@ data:
       storage:
         mode: hybrid
       standardAttributes:
-        user: 'apiKey.metadata["owner"]'
-        group: 'apiKey.metadata["team"]'
+        user: 'apiKey.owner'
+        group: 'apiKey.team'
     frontendPolicies:
       accessLog:
         database:
@@ -34,7 +34,7 @@ data:
             {{- end }}
             {{- if .Values.api.audit.session.enabled }}
             {{- $header := .Values.api.audit.session.header }}
-            session: {{ printf "request.headers[%q] == null ? null : string(apiKey.metadata[\"owner\"] == null ? \"anonymous\" : apiKey.metadata[\"owner\"]) + \":\" + request.headers[%q]" $header $header | quote }}
+            session: {{ printf "request.headers[%q] == null ? null : (has(apiKey.owner) ? string(apiKey.owner) : \"anonymous\") + \":\" + request.headers[%q]" $header $header | quote }}
             {{- end }}
             {{- if .Values.api.audit.captureMcpPayloads }}
             mcp.tool.arguments: mcp.tool.arguments

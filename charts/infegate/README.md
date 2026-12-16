@@ -8,7 +8,7 @@ an Ingress or Gateway API controller, or Gateway API CRDs.
 
 ## Install
 
-Chart 2.4.0 packages Infegate 1.1.0. Prepare separate Secrets for the database
+Chart 2.5.0 packages Infegate 1.2.0. Prepare separate Secrets for the database
 URL and runtime provider credentials. Native OIDC also needs its own Secret.
 Choose the authentication mode and audit behavior explicitly:
 
@@ -43,7 +43,7 @@ ingress:
 
 ```sh
 helm install infegate oci://ghcr.io/demirtechcom/charts/infegate \
-  --version 2.4.0 --namespace infegate --create-namespace -f values.yaml
+  --version 2.5.0 --namespace infegate --create-namespace -f values.yaml
 ```
 
 ## Native OIDC
@@ -294,7 +294,7 @@ merging. Deployment strategy behaves the same way: setting `strategy.type` to
 
 ## Image digest pinning
 
-Source `values.yaml` uses 1.1.0 tags. The published OCI chart is packaged with
+Source `values.yaml` uses 1.2.0 tags. The published OCI chart is packaged with
 the immutable UI and gateway digests produced by the Infegate release. Private
 or offline installations may override each repository while retaining its
 digest.
@@ -358,6 +358,20 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.5.0 ships Infegate 1.2.0 on agentgateway v1.8.1. Back up the PostgreSQL
+database first: on startup the gateway migrates `request_logs` to schema
+version 3, and a 1.1.0 gateway refuses to start on the migrated database
+(`VersionMissing(2)`), so rolling back means restoring the backup. Review the
+provider changes in the Infegate 1.2.0 release notes before upgrading: a
+`baseUrl` without a path is now the full base path, and OpenAI-compatible
+providers other than OpenAI should use the `custom` provider. Add a
+`SESSION_KEY` (for example `openssl rand -hex 32`) to the Secret named by
+`api.runtime.existingSecret` so that every replica encrypts MCP sessions with
+the same key. The chart now reads the request-log `user` and `group`
+attributes from the API key's `owner` and `team` metadata; earlier charts
+looked them up under `apiKey.metadata`, where agentgateway does not expose
+them, so those columns were empty.
 
 Chart 2.0.0 removes `api.replicaCount` and `ui.replicaCount`. Remove those keys
 from existing values and configure each workload under `autoscaling`. Rename

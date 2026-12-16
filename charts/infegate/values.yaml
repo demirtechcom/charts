@@ -80,7 +80,7 @@ api:
     port: 15020
   image:
     repository: ghcr.io/demirtechcom/infegate/gateway
-    tag: "1.1.0"
+    tag: "1.2.0"
     digest: ""
     pullPolicy: IfNotPresent
   database:
@@ -265,7 +265,7 @@ ui:
     periodSeconds: 10
   image:
     repository: ghcr.io/demirtechcom/infegate/ui
-    tag: "1.1.0"
+    tag: "1.2.0"
     digest: ""
     pullPolicy: IfNotPresent
   resources:

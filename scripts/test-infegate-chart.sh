@@ -44,8 +44,11 @@ test "$(grep -c '^kind: HorizontalPodAutoscaler$' "${work_dir}/default.yaml")" -
 test "$(grep -c '^  minReplicas: 3$' "${work_dir}/default.yaml")" -eq 2
 test "$(grep -c '^  maxReplicas: 30$' "${work_dir}/default.yaml")" -eq 2
 test "$(grep -c '^          averageUtilization: 70$' "${work_dir}/default.yaml")" -eq 2
-grep -q 'image: "ghcr.io/demirtechcom/infegate/gateway:1.1.0"' "${work_dir}/default.yaml"
-grep -q 'image: "ghcr.io/demirtechcom/infegate/ui:1.1.0"' "${work_dir}/default.yaml"
+grep -q 'image: "ghcr.io/demirtechcom/infegate/gateway:1.2.0"' "${work_dir}/default.yaml"
+grep -q 'image: "ghcr.io/demirtechcom/infegate/ui:1.2.0"' "${work_dir}/default.yaml"
+grep -q "user: 'apiKey.owner'" "${work_dir}/default.yaml"
+grep -q "group: 'apiKey.team'" "${work_dir}/default.yaml"
+! grep -q 'apiKey.metadata' "${work_dir}/default.yaml"
 grep -q 'url: \$INFEGATE_DATABASE_URL' "${work_dir}/default.yaml"
 grep -q 'mode: hybrid' "${work_dir}/default.yaml"
 grep -q 'llm: metadata' "${work_dir}/default.yaml"
@@ -219,6 +222,7 @@ render \
 grep -q 'infegate.cost.rates: llm.costRates' "${work_dir}/audit-attributes.yaml"
 grep -q 'infegate.cost.amounts: llm.cost' "${work_dir}/audit-attributes.yaml"
 grep -q 'session: "request.headers\[\\"x-infegate-session\\"\]' "${work_dir}/audit-attributes.yaml"
+grep -q 'has(apiKey.owner) ? string(apiKey.owner) : \\"anonymous\\"' "${work_dir}/audit-attributes.yaml"
 
 render \
   --set api.subscriptionPassthrough.providers.claude.enabled=true \
@@ -501,8 +505,8 @@ expect_render_failure 'api.connectionDrain.minSeconds plus maxSeconds must be le
 
 readonly release_workflow=.github/workflows/release.yaml
 readonly checkout='actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2'
-grep -q '^version: 2.4.0$' "${chart}/Chart.yaml"
-grep -q '^appVersion: "1.1.0"$' "${chart}/Chart.yaml"
+grep -q '^version: 2.5.0$' "${chart}/Chart.yaml"
+grep -q '^appVersion: "1.2.0"$' "${chart}/Chart.yaml"
 if grep -Eq 'test "\$\{VERSION\}" = "[0-9]+\.[0-9]+\.[0-9]+"' "${release_workflow}"; then
   echo "chart release workflow must validate the dispatched version against Chart.yaml, not a hardcoded release" >&2
   exit 1

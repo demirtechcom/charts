@@ -103,7 +103,7 @@ helm upgrade --install infegate charts/infegate --namespace "${namespace}" \
   --set-string api.runtime.existingSecret=infegate-runtime \
   --set api.audit.capturePayloads=false \
   --set-string api.image.repository=ghcr.io/agentgateway/agentgateway \
-  --set-string api.image.tag=v1.5.0 \
+  --set-string api.image.tag=v1.8.1 \
   --set-string "ui.image.repository=${ui_repository}" \
   --set-string "ui.image.tag=${ui_tag}" \
   --set 'imagePullSecrets[0].name=infegate-registry'
