@@ -29,7 +29,7 @@ spec:
               imagePullPolicy: {{ .Values.api.audit.retention.image.pullPolicy | quote }}
               command: [/bin/sh, -ec]
               args:
-                - exec psql --file=/etc/infegate/retention.sql
+                - exec psql --dbname="$PGDATABASE" --file=/etc/infegate/retention.sql
               securityContext:
                 {{- toYaml .Values.api.audit.retention.containerSecurityContext | nindent 16 }}
               env:

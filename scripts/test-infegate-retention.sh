@@ -41,8 +41,8 @@ grep -q '^            runAsGroup: 70$' "${work_dir}/cronjob.yaml"
 grep -q '^                allowPrivilegeEscalation: false$' "${work_dir}/cronjob.yaml"
 grep -q '^                readOnlyRootFilesystem: true$' "${work_dir}/cronjob.yaml"
 grep -q '^                - name: PGDATABASE$' "${work_dir}/cronjob.yaml"
-grep -q 'exec psql --file=/etc/infegate/retention.sql' "${work_dir}/cronjob.yaml"
-! grep -q -- '--dbname' "${work_dir}/cronjob.yaml"
+command="$(awk '/^[[:space:]]*- exec psql / { sub(/^[[:space:]]*- /, ""); print; exit }' "${work_dir}/cronjob.yaml")"
+test -n "${command}"
 
 awk '
   /^  retention.sql: \|$/ { capture = 1; next }
@@ -92,9 +92,12 @@ INSERT INTO request_log_payloads (log_id, request_prompt_json, response_completi
   ('metadata-expired', '{"prompt":"expired"}', '{"completion":"expired"}');
 SQL
 
-docker exec --interactive "${container}" psql \
-  --username postgres --dbname infegate --set ON_ERROR_STOP=1 \
-  < "${work_dir}/retention.sql"
+# Run the rendered command as the CronJob does: the URI only in PGDATABASE, over TCP.
+docker exec "${container}" mkdir -p /etc/infegate
+docker cp "${work_dir}/retention.sql" "${container}:/etc/infegate/retention.sql"
+docker exec --user 70:70 \
+  --env PGDATABASE=postgresql://postgres:test@127.0.0.1:5432/infegate \
+  "${container}" /bin/sh -ec "${command}"
 
 docker exec --interactive "${container}" psql \
   --username postgres --dbname infegate --set ON_ERROR_STOP=1 <<'SQL'

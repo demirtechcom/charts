@@ -8,7 +8,7 @@ an Ingress or Gateway API controller, or Gateway API CRDs.
 
 ## Install
 
-Chart 2.6.1 packages Infegate 1.2.1. Prepare separate Secrets for the database
+Chart 2.6.2 packages Infegate 1.2.1. Prepare separate Secrets for the database
 URL and runtime provider credentials. Native OIDC also needs its own Secret.
 Choose the authentication mode and audit behavior explicitly:
 
@@ -43,7 +43,7 @@ ingress:
 
 ```sh
 helm install infegate oci://ghcr.io/demirtechcom/charts/infegate \
-  --version 2.6.1 --namespace infegate --create-namespace -f values.yaml
+  --version 2.6.2 --namespace infegate --create-namespace -f values.yaml
 ```
 
 ## Native OIDC
@@ -299,8 +299,10 @@ until their own retention window expires.
 The retention container runs as PostgreSQL's standard UID and GID 70 by
 default. Override `api.audit.retention.podSecurityContext.runAsUser` and
 `runAsGroup` when the selected image uses different numeric IDs. The database
-URI is passed through `PGDATABASE`, so it does not appear in the process command
-line.
+URI reaches the container through `PGDATABASE` and is handed to `psql --dbname`,
+because libpq treats `PGDATABASE` as a plain database name and does not parse a
+URI there. The URI is therefore in the `psql` process arguments, which only the
+container itself can read while the pod does not share its process namespace.
 
 ## Metrics
 
@@ -426,6 +428,12 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.6.2 fixes the retention CronJob. Earlier charts ran `psql` with the
+database URI only in `PGDATABASE`, which libpq does not parse as a URI, so every
+run tried a local socket and failed without deleting anything. Installations
+that enabled `api.audit.retention` should check that the first run after the
+upgrade succeeds. Infegate and the gateway are unchanged from 2.6.1.
 
 Chart 2.6.1 ships Infegate 1.2.1, a UI fix that counts agentgateway guardrail
 results as PII inspection. The gateway runtime and the chart templates are
