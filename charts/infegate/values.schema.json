@@ -346,6 +346,7 @@
                 "schedule",
                 "payloadDays",
                 "metadataDays",
+                "database",
                 "podSecurityContext",
                 "containerSecurityContext",
                 "image",
@@ -366,6 +367,74 @@
                 "metadataDays": {
                   "type": "integer",
                   "minimum": 2
+                },
+                "database": {
+                  "description": "libpq connection parameters for the retention job, read from separate Secret keys so no credential reaches the psql process arguments.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "existingSecret",
+                    "keys",
+                    "sslMode"
+                  ],
+                  "properties": {
+                    "existingSecret": {
+                      "description": "Secret holding the connection parameters. Empty uses api.database.existingSecret.",
+                      "type": "string"
+                    },
+                    "keys": {
+                      "description": "Secret keys for PGHOST, PGPORT, PGDATABASE, PGUSER, and PGPASSWORD. Defaults match a CloudNativePG <cluster>-app Secret.",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "host",
+                        "port",
+                        "dbname",
+                        "user",
+                        "password"
+                      ],
+                      "properties": {
+                        "host": {
+                          "description": "Secret key holding the database host.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "port": {
+                          "description": "Secret key holding the database port.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "dbname": {
+                          "description": "Secret key holding the plain database name, not a URI.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "user": {
+                          "description": "Secret key holding the database user.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "password": {
+                          "description": "Secret key holding the database password.",
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "sslMode": {
+                      "description": "PGSSLMODE for the retention job. Empty keeps the libpq default, prefer.",
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "disable",
+                        "allow",
+                        "prefer",
+                        "require",
+                        "verify-ca",
+                        "verify-full"
+                      ]
+                    }
+                  }
                 },
                 "podSecurityContext": {
                   "type": "object"

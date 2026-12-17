@@ -3,7 +3,7 @@ name: infegate
 description: Infegate auditable AI gateway and management interface
 type: application
 kubeVersion: ">=1.30.0-0"
-version: 2.6.2
+version: 2.6.3
 appVersion: "1.2.1"
 home: https://infegate.com
 sources:
