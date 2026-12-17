@@ -8,7 +8,7 @@ an Ingress or Gateway API controller, or Gateway API CRDs.
 
 ## Install
 
-Chart 2.6.0 packages Infegate 1.2.0. Prepare separate Secrets for the database
+Chart 2.6.1 packages Infegate 1.2.1. Prepare separate Secrets for the database
 URL and runtime provider credentials. Native OIDC also needs its own Secret.
 Choose the authentication mode and audit behavior explicitly:
 
@@ -43,7 +43,7 @@ ingress:
 
 ```sh
 helm install infegate oci://ghcr.io/demirtechcom/charts/infegate \
-  --version 2.6.0 --namespace infegate --create-namespace -f values.yaml
+  --version 2.6.1 --namespace infegate --create-namespace -f values.yaml
 ```
 
 ## Native OIDC
@@ -362,7 +362,7 @@ merging. Deployment strategy behaves the same way: setting `strategy.type` to
 
 ## Image digest pinning
 
-Source `values.yaml` uses 1.2.0 tags. The published OCI chart is packaged with
+Source `values.yaml` uses 1.2.1 tags. The published OCI chart is packaged with
 the immutable UI and gateway digests produced by the Infegate release. Private
 or offline installations may override each repository while retaining its
 digest.
@@ -426,6 +426,10 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.6.1 ships Infegate 1.2.1, a UI fix that counts agentgateway guardrail
+results as PII inspection. The gateway runtime and the chart templates are
+unchanged from 2.6.0, so the upgrade needs no database or values change.
 
 Chart 2.6.0 adds the optional `api.credits` integration. It is off by default,
 and an upgrade from 2.5.0 that does not enable it renders the same gateway
