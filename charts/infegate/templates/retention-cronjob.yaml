@@ -27,17 +27,26 @@ spec:
             - name: retention
               image: {{ include "infegate.image" (dict "image" .Values.api.audit.retention.image) | quote }}
               imagePullPolicy: {{ .Values.api.audit.retention.image.pullPolicy | quote }}
-              command: [/bin/sh, -ec]
-              args:
-                - exec psql --dbname="$PGDATABASE" --file=/etc/infegate/retention.sql
+              command:
+                - psql
+                - --no-password
+                - --file=/etc/infegate/retention.sql
               securityContext:
                 {{- toYaml .Values.api.audit.retention.containerSecurityContext | nindent 16 }}
               env:
-                - name: PGDATABASE
+                {{- $database := .Values.api.audit.retention.database }}
+                {{- $secret := default .Values.api.database.existingSecret $database.existingSecret }}
+                {{- range $name, $key := dict "PGHOST" $database.keys.host "PGPORT" $database.keys.port "PGDATABASE" $database.keys.dbname "PGUSER" $database.keys.user "PGPASSWORD" $database.keys.password }}
+                - name: {{ $name }}
                   valueFrom:
                     secretKeyRef:
-                      name: {{ .Values.api.database.existingSecret | quote }}
-                      key: {{ .Values.api.database.key | quote }}
+                      name: {{ $secret | quote }}
+                      key: {{ $key | quote }}
+                {{- end }}
+                {{- with $database.sslMode }}
+                - name: PGSSLMODE
+                  value: {{ . | quote }}
+                {{- end }}
               resources:
                 {{- toYaml .Values.api.audit.retention.resources | nindent 16 }}
               volumeMounts:

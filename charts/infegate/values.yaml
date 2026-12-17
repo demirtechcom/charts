@@ -129,6 +129,15 @@ api:
       schedule: "17 3 * * *"
       payloadDays: 30
       metadataDays: 365
+      database:
+        existingSecret: ""
+        keys:
+          host: host
+          port: port
+          dbname: dbname
+          user: user
+          password: password
+        sslMode: ""
       podSecurityContext:
         runAsNonRoot: true
         runAsUser: 70

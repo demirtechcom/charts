@@ -8,7 +8,7 @@ an Ingress or Gateway API controller, or Gateway API CRDs.
 
 ## Install
 
-Chart 2.6.2 packages Infegate 1.2.1. Prepare separate Secrets for the database
+Chart 2.6.3 packages Infegate 1.2.1. Prepare separate Secrets for the database
 URL and runtime provider credentials. Native OIDC also needs its own Secret.
 Choose the authentication mode and audit behavior explicitly:
 
@@ -43,7 +43,7 @@ ingress:
 
 ```sh
 helm install infegate oci://ghcr.io/demirtechcom/charts/infegate \
-  --version 2.6.2 --namespace infegate --create-namespace -f values.yaml
+  --version 2.6.3 --namespace infegate --create-namespace -f values.yaml
 ```
 
 ## Native OIDC
@@ -298,11 +298,39 @@ until their own retention window expires.
 
 The retention container runs as PostgreSQL's standard UID and GID 70 by
 default. Override `api.audit.retention.podSecurityContext.runAsUser` and
-`runAsGroup` when the selected image uses different numeric IDs. The database
-URI reaches the container through `PGDATABASE` and is handed to `psql --dbname`,
-because libpq treats `PGDATABASE` as a plain database name and does not parse a
-URI there. The URI is therefore in the `psql` process arguments, which only the
-container itself can read while the pod does not share its process namespace.
+`runAsGroup` when the selected image uses different numeric IDs.
+
+The job connects with the standard libpq variables `PGHOST`, `PGPORT`,
+`PGDATABASE`, `PGUSER`, and `PGPASSWORD`, each read from its own Secret key, and
+runs `psql` directly with no connection arguments, so no credential appears in
+the process arguments. The defaults match the keys of a CloudNativePG
+`<cluster>-app` Secret, which is usually the Secret already named by
+`api.database.existingSecret`:
+
+```yaml
+api:
+  audit:
+    retention:
+      database:
+        existingSecret: ""   # empty uses api.database.existingSecret
+        keys:
+          host: host
+          port: port
+          dbname: dbname     # a plain database name, not a URI
+          user: user
+          password: password
+        sslMode: ""          # PGSSLMODE; empty keeps the libpq default, prefer
+```
+
+The job does not read the URI in `api.database.key`. libpq parses a URI only as
+a `psql` argument or after a shell splits it, and both would put the password
+in a process command line or in fragile parsing code. If the database Secret
+holds only a URI, add the five keys to it, or create a separate Secret with
+them and set `api.audit.retention.database.existingSecret`. A Secret missing
+one of the keys keeps the retention pod in `CreateContainerConfigError`, so the
+problem shows on the first scheduled run instead of as a silent no-op. Set
+`sslMode` to `verify-full` when the database certificate is verifiable from
+the pod; a URI's `sslmode` query parameter is not carried over.
 
 ## Metrics
 
@@ -428,6 +456,16 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.6.3 keeps the database password out of the retention job's process
+arguments. Chart 2.6.2 passed the whole database URI to `psql --dbname`; the job
+now reads separate `host`, `port`, `dbname`, `user`, and `password` keys from
+the database Secret, as described under PostgreSQL. A CloudNativePG
+`<cluster>-app` Secret already has them. With a Secret that holds only a URI,
+add those keys or point `api.audit.retention.database.existingSecret` at a
+Secret that has them before upgrading with retention enabled. The API still
+reads the URI from `api.database.key`, and Infegate and the gateway are
+unchanged from 2.6.2.
 
 Chart 2.6.2 fixes the retention CronJob. Earlier charts ran `psql` with the
 database URI only in `PGDATABASE`, which libpq does not parse as a URI, so every
