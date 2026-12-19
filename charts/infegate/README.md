@@ -340,6 +340,24 @@ remove the metrics ports from the Deployment and Service. The metric names and
 labels follow the bundled agentgateway version. Scrapers should drop sensitive
 or unbounded labels such as user, email, API key, and request ID.
 
+`api.metrics.fields` adds custom labels, rendered as agentgateway's
+`config.metrics.fields.add`. Each key is a Prometheus label name and each value
+is a CEL expression evaluated per request. The labels appear on the request
+metrics such as `agentgateway_requests_total` and on the gen_ai token and cost
+metrics. A string result becomes the label value; an error, `null`, or a
+non-string result records `unknown`. Every distinct value is a new time series,
+so use only expressions with a bounded result, such as an API key's metadata,
+and never a raw caller-supplied header:
+
+```yaml
+api:
+  metrics:
+    fields:
+      caller: 'default(apiKey.name, "")'
+```
+
+The map is empty by default, and the chart then renders no `metrics` block.
+
 ## MCP
 
 Set `api.mcp.enabled: true` to enable PostgreSQL-backed MCP configuration in
@@ -456,6 +474,11 @@ and [TLS configuration guide](https://gateway-api.sigs.k8s.io/guides/user-guides
 for the resources and listener model used by the chart.
 
 ## Upgrade
+
+Chart 2.6.4 adds the optional `api.metrics.fields` map of custom metric labels
+(see Metrics). It is empty by default, so an upgrade from 2.6.3 that does not set
+it renders the same gateway configuration. Infegate and the gateway are
+unchanged from 2.6.3.
 
 Chart 2.6.3 keeps the database password out of the retention job's process
 arguments. Chart 2.6.2 passed the whole database URI to `psql --dbname`; the job

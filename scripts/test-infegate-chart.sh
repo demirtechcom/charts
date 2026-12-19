@@ -137,6 +137,23 @@ render --set api.metrics.enabled=false > "${work_dir}/metrics-disabled.yaml"
 grep -q 'statsAddr: "off"' "${work_dir}/metrics-disabled.yaml"
 ! grep -q 'name: metrics' "${work_dir}/metrics-disabled.yaml"
 
+! grep -q '^      metrics:$' "${work_dir}/default.yaml"
+cat > "${work_dir}/metric-fields-values.yaml" <<'EOF'
+api:
+  metrics:
+    fields:
+      caller: 'default(apiKey.name, "")'
+      route: 'default(request.path, "") == ''/v1/messages'' ? "messages" : "other"'
+EOF
+render --values "${work_dir}/metric-fields-values.yaml" > "${work_dir}/metric-fields.yaml"
+grep -q '^      metrics:$' "${work_dir}/metric-fields.yaml"
+grep -q '^        fields:$' "${work_dir}/metric-fields.yaml"
+grep -q '^          add:$' "${work_dir}/metric-fields.yaml"
+grep -Fqx "            caller: 'default(apiKey.name, \"\")'" "${work_dir}/metric-fields.yaml"
+grep -Fqx "            route: 'default(request.path, \"\") == ''/v1/messages'' ? \"messages\" : \"other\"'" "${work_dir}/metric-fields.yaml"
+expect_render_failure "does not match pattern" --set-string 'api.metrics.fields.not-a-label=x'
+expect_render_failure "minLength" --set-string 'api.metrics.fields.empty='
+
 render \
   --set api.mcp.enabled=true \
   --set-string api.mcp.jwksUrl=https://id.customer.example/realms/infegate/protocol/openid-connect/certs \
@@ -359,6 +376,7 @@ readonly agentgateway_image="${AGENTGATEWAY_IMAGE:-cr.agentgateway.dev/agentgate
 readonly validation_jwks='{"keys":[{"kty":"EC","crv":"P-256","kid":"validate-only","alg":"ES256","use":"sig","x":"ypWH13NALrw8PIA59G5r344s_0ea-mdqmEzSkn1NGAo","y":"Ke72Vk1ipXATfQEV8xaWgHz_2RLHcqdcGDnRHsxVSWQ"}]}'
 
 credits_render --show-only templates/configmap.yaml \
+  --values "${work_dir}/metric-fields-values.yaml" \
   --set api.credits.rateLimit.enabled=true \
   --set api.subscriptionPassthrough.providers.claude.enabled=true \
   --set-string api.subscriptionPassthrough.providers.claude.accessKeys[0].keyHashEnvVar=CLAUDE_TEAM_A_KEY_HASH \
@@ -380,6 +398,7 @@ credits_render --show-only templates/configmap.yaml \
   ' > "${work_dir}/credits-config.yaml"
 grep -q '^      jwks: '\''{"keys"' "${work_dir}/credits-config.yaml"
 grep -q '^    extAuthz:$' "${work_dir}/credits-config.yaml"
+grep -q '^  metrics:$' "${work_dir}/credits-config.yaml"
 
 validate_agentgateway_config() {
   docker run --rm --network none \
@@ -398,6 +417,12 @@ sed 's/includeRequestHeaders:/includeRequestHeaderz:/' "${work_dir}/credits-conf
   > "${work_dir}/credits-config-invalid.yaml"
 if validate_agentgateway_config "${work_dir}/credits-config-invalid.yaml" >/dev/null 2>&1; then
   echo "${agentgateway_image} accepted an unknown ext_authz field; validation is not running" >&2
+  exit 1
+fi
+sed 's/caller: .*/caller: '\''default(apiKey.name, ""))'\''/' "${work_dir}/credits-config.yaml" \
+  > "${work_dir}/metric-fields-invalid.yaml"
+if validate_agentgateway_config "${work_dir}/metric-fields-invalid.yaml" >/dev/null 2>&1; then
+  echo "${agentgateway_image} accepted an unparsable metric field expression" >&2
   exit 1
 fi
 
@@ -682,7 +707,7 @@ expect_render_failure 'api.connectionDrain.minSeconds plus maxSeconds must be le
 
 readonly release_workflow=.github/workflows/release.yaml
 readonly checkout='actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2'
-grep -q '^version: 2.6.3$' "${chart}/Chart.yaml"
+grep -q '^version: 2.6.4$' "${chart}/Chart.yaml"
 grep -q '^appVersion: "1.2.1"$' "${chart}/Chart.yaml"
 if grep -Eq 'test "\$\{VERSION\}" = "[0-9]+\.[0-9]+\.[0-9]+"' "${release_workflow}"; then
   echo "chart release workflow must validate the dispatched version against Chart.yaml, not a hardcoded release" >&2
