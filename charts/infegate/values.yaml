@@ -78,6 +78,9 @@ api:
   metrics:
     enabled: true
     port: 15020
+    # Label name to CEL expression, added to the gateway's request and gen_ai metrics.
+    # Every distinct value is a new time series, so use only bounded expressions.
+    fields: {}
   image:
     repository: ghcr.io/demirtechcom/infegate/gateway
     tag: "1.2.1"
