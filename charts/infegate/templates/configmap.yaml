@@ -22,6 +22,14 @@ data:
       standardAttributes:
         user: 'apiKey.owner'
         group: 'apiKey.team'
+      {{- with .Values.api.metrics.fields }}
+      metrics:
+        fields:
+          add:
+            {{- range $name, $expression := . }}
+            {{ $name }}: {{ $expression | replace "'" "''" | squote }}
+            {{- end }}
+      {{- end }}
     frontendPolicies:
       accessLog:
         database:
