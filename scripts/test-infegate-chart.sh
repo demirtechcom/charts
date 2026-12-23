@@ -151,8 +151,8 @@ grep -q '^        fields:$' "${work_dir}/metric-fields.yaml"
 grep -q '^          add:$' "${work_dir}/metric-fields.yaml"
 grep -Fqx "            caller: 'default(apiKey.name, \"\")'" "${work_dir}/metric-fields.yaml"
 grep -Fqx "            route: 'default(request.path, \"\") == ''/v1/messages'' ? \"messages\" : \"other\"'" "${work_dir}/metric-fields.yaml"
-expect_render_failure "does not match pattern" --set-string 'api.metrics.fields.not-a-label=x'
-expect_render_failure "minLength" --set-string 'api.metrics.fields.empty='
+expect_render_failure "Does not match pattern" --set-string 'api.metrics.fields.not-a-label=x'
+expect_render_failure "String length must be greater than or equal to 1" --set-string 'api.metrics.fields.empty='
 
 render \
   --set api.mcp.enabled=true \
